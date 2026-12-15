@@ -6,7 +6,7 @@ const { resolveTenant } = require('./middleware/tenant');
 
 const app = express();
 
-const allowedOrigins = [process.env.FRONTEND_URL, 'http://localhost:3000','http://localhost:4003', 'http://localhost:4004','http://localhost:4005','http://52.64.40.205:4005','http://52.64.40.205:4004','http://32.199.52.84:4004','http://32.199.52.84:4005'];
+const allowedOrigins = [process.env.FRONTEND_URL, 'http://localhost:3000','http://localhost:4003', 'http://localhost:4004','http://localhost:4005','http://52.64.40.205:4005','http://52.64.40.205:4004','http://32.199.52.84:4004','http://32.199.52.84:4005','https://sports.astrainternal.com'];
 const platformDomain = (process.env.PLATFORM_DOMAIN || '').toLowerCase();
 
 app.use(cors({
