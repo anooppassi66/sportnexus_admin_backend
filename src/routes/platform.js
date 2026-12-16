@@ -39,9 +39,11 @@ router.post('/auth/login', async (req, res) => {
 
     const [rows] = await db.unscoped.query('SELECT * FROM super_admins WHERE email = ? AND is_active = 1', [email]);
     const admin = rows[0];
+    console.log('admin', admin);
     if (!admin || !await bcrypt.compare(password, admin.password_hash)) {
       return res.status(401).json({ error: 'Invalid credentials' });
     }
+    console.log('admin authenticated', admin);
 
     const token = jwt.sign(
       { id: admin.id, email: admin.email, type: 'platform' },
