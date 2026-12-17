@@ -33,7 +33,9 @@ function clearTenantCache() {
 
 async function resolveTenant(req, res, next) {
   try {
-    const slug = slugFromHost(req.get('x-tenant-host') || req.get('host'));
+    // The admin panel has one common address for every store, so it names the store it is
+    // signed in to (X-Tenant-Slug); its tokens still only work for that store (middleware/auth.js).
+    const slug = req.get('x-tenant-slug') || slugFromHost(req.get('x-tenant-host') || req.get('host'));
     const tenant = slug ? await findTenant(slug) : null;
     if (!tenant) return res.status(404).json({ error: 'Store not found', code: 'TENANT_NOT_FOUND' });
     if (tenant.status !== 'active') {

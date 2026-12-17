@@ -21,9 +21,10 @@ function check(ok, label) {
   if (!ok) failures++;
 }
 
-async function call(method, path, { host, token, body } = {}) {
+async function call(method, path, { host, slug, token, body } = {}) {
   const headers = { 'Content-Type': 'application/json' };
   if (host) headers['X-Tenant-Host'] = host;
+  if (slug) headers['X-Tenant-Slug'] = slug; // how the common admin panel names its store
   if (token) headers.Authorization = `Bearer ${token}`;
   const res = await fetch(`${API}${path}`, { method, headers, body: body && JSON.stringify(body) });
   const data = await res.json().catch(() => null);
@@ -60,12 +61,36 @@ async function main() {
 
     const A = { host: hostOf(A_SLUG) };
     const B = { host: hostOf(B_SLUG) };
-    A.token = (await call('POST', '/auth/login', { host: A.host, body: { email: process.env.TENANT_A_EMAIL || 'admin@papas.com', password: process.env.TENANT_A_PASSWORD || 'Admin@123' } })).data?.token;
-    B.token = (await call('POST', '/auth/login', { host: B.host, body: { email: 'admin@isotest.local', password: 'Isotest@123' } })).data?.token;
-    check(!!A.token && !!B.token, 'both tenant admins can log in on their own host');
+    // Every store's admins sign in at one common admin address, so no store host is sent.
+    // Tenant A is named in case its admin email is also used in another store.
+    const aLogin = await call('POST', '/auth/login', { body: { email: process.env.TENANT_A_EMAIL || 'admin@papas.com', password: process.env.TENANT_A_PASSWORD || 'Admin@123', store: A_SLUG } });
+    const bLogin = await call('POST', '/auth/login', { body: { email: 'admin@isotest.local', password: 'Isotest@123' } });
+    A.token = aLogin.data?.token;
+    B.token = bLogin.data?.token;
+    check(!!A.token && aLogin.data.store?.slug === A_SLUG, "tenant A's admin signs in at the common admin address");
+    check(!!B.token && bLogin.data.store?.slug === B_SLUG, "tenant B's admin signs in at the common address and the store is found from the email");
+    check((await call('POST', '/auth/login', { body: { email: 'admin@isotest.local', password: 'wrong' } })).status === 401, 'a wrong admin password is refused');
+    check((await call('GET', '/brands', { slug: B_SLUG, token: B.token })).status === 200, "the admin panel works in tenant B's store when it names that store");
+    check((await call('GET', '/brands', { slug: A_SLUG, token: B.token })).status === 401, "tenant B's admin token is refused when the panel names tenant A");
 
-    const crossLogin = await call('POST', '/auth/login', { host: A.host, body: { email: 'admin@isotest.local', password: 'Isotest@123' } });
-    check(crossLogin.status === 401, "tenant B's admin cannot log in on tenant A's host");
+    // The same email and password as an admin in two stores: the admin picks the store.
+    const db = await mysql.createConnection({ host: process.env.DB_HOST, user: process.env.DB_USER, password: process.env.DB_PASSWORD, database: process.env.DB_NAME });
+    const [copy] = await db.query(
+      `INSERT INTO users (tenant_id, name, first_name, last_name, email, password_hash, role_id, is_active)
+       SELECT (SELECT id FROM tenants WHERE slug = ?), name, first_name, last_name, email, password_hash, role_id, 1
+         FROM users WHERE tenant_id = ? AND email = 'admin@isotest.local'`,
+      [A_SLUG, bTenantId]
+    );
+    try {
+      const both = await call('POST', '/auth/login', { body: { email: 'admin@isotest.local', password: 'Isotest@123' } });
+      check(!both.data?.token && both.data?.stores?.map(st => st.slug).sort().join() === [A_SLUG, B_SLUG].sort().join(),
+        'an admin of two stores is asked which store to open, without a token yet');
+      const picked = await call('POST', '/auth/login', { body: { email: 'admin@isotest.local', password: 'Isotest@123', store: B_SLUG } });
+      check(!!picked.data?.token && picked.data.store?.slug === B_SLUG, 'picking a store signs in to that store');
+    } finally {
+      await db.query('DELETE FROM users WHERE id = ? AND tenant_id = (SELECT id FROM tenants WHERE slug = ?)', [copy.insertId, A_SLUG]);
+      await db.end();
+    }
 
     // ── Tenant B creates data, reusing slugs that already exist in tenant A ──
     const aCategories = (await call('GET', '/categories', A)).data;
@@ -289,6 +314,7 @@ async function main() {
     await call('PATCH', `/platform/tenants/${bTenantId}/status`, { token: P, body: { status: 'suspended' } });
     const suspended = await call('GET', '/customer/products', { host: B.host });
     check(suspended.status === 503 && suspended.data?.code === 'TENANT_SUSPENDED', 'suspended tenant returns 503 TENANT_SUSPENDED');
+    check((await call('POST', '/auth/login', { body: { email: 'admin@isotest.local', password: 'Isotest@123' } })).status === 503, "a suspended store's admin cannot sign in");
     check((await call('GET', '/brands', A)).status === 200, 'suspending tenant B does not affect tenant A');
     await call('PATCH', `/platform/tenants/${bTenantId}/status`, { token: P, body: { status: 'active' } });
     check((await call('GET', '/customer/products', { host: B.host })).status === 200, 'reactivated tenant is served again');

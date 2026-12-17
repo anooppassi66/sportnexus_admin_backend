@@ -6,7 +6,7 @@ const { resolveTenant } = require('./middleware/tenant');
 
 const app = express();
 
-const allowedOrigins = [process.env.FRONTEND_URL, 'http://localhost:3000','http://localhost:4003', 'http://localhost:4004','http://localhost:4005','http://52.64.40.205:4005','http://52.64.40.205:4004','http://32.199.52.84:4004','http://32.199.52.84:4005','https://sports.astrainternal.com'];
+const allowedOrigins = [process.env.FRONTEND_URL, 'http://localhost:3000','http://localhost:4003', 'http://localhost:4004','http://localhost:4005','http://52.64.40.205:4005','http://52.64.40.205:4004','http://32.199.52.84:4004','http://32.199.52.84:4005'];
 const platformDomain = (process.env.PLATFORM_DOMAIN || '').toLowerCase();
 
 app.use(cors({
@@ -31,8 +31,9 @@ app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 app.use('/api/platform', require('./routes/platform'));
 
 // Everything else belongs to the tenant identified by the request host.
-// Health checks and third-party webhooks arrive without a tenant host.
-const TENANT_FREE_PATHS = ['/health', '/platform', '/shipments/webhook/'];
+// Health checks and third-party webhooks arrive without a tenant host, and admin login
+// finds the store from the email (routes/auth.js).
+const TENANT_FREE_PATHS = ['/health', '/platform', '/shipments/webhook/', '/auth/login'];
 app.use('/api', (req, res, next) =>
   TENANT_FREE_PATHS.some(p => req.path.startsWith(p)) ? next() : resolveTenant(req, res, next));
 
