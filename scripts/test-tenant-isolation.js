@@ -107,6 +107,35 @@ async function main() {
     const addon = await asB('POST', '/addons', { name: 'Iso Grip', price: 5 });
     check([brand, product, variant, store, vendor, addon].every(r => r.status === 201), 'tenant B creates brand, product, variant, store, vendor, addon');
 
+    // ── The POS also signs in at the common address: the store is found from the email ──
+    const posLogin = await call('POST', '/auth/store-login', { body: { email: 'store@isotest.local', password: 'Isotest@123' } });
+    const posToken = posLogin.data?.token;
+    check(!!posToken && posLogin.data.tenant?.slug === B_SLUG && posLogin.data.store?.id === store.data.id,
+      "tenant B's POS account signs in at the common address and the store is found from the email");
+    check((await call('POST', '/auth/store-login', { body: { email: 'store@isotest.local', password: 'wrong' } })).status === 401, 'a wrong POS password is refused');
+    check((await call('GET', '/pos/products', { slug: B_SLUG, token: posToken })).status === 200, "the POS works in tenant B's store when it names that store");
+    check((await call('GET', '/pos/products', { slug: A_SLUG, token: posToken })).status === 401, "tenant B's POS token is refused when the POS names tenant A");
+
+    // The same POS email and password in two stores: the user picks the store.
+    const posDb = await mysql.createConnection({ host: process.env.DB_HOST, user: process.env.DB_USER, password: process.env.DB_PASSWORD, database: process.env.DB_NAME });
+    const [posCopy] = await posDb.query(
+      `INSERT INTO stores (tenant_id, name, email, password_hash, is_active)
+       SELECT (SELECT id FROM tenants WHERE slug = ?), name, email, password_hash, 1
+         FROM stores WHERE tenant_id = ? AND email = 'store@isotest.local'`,
+      [A_SLUG, bTenantId]
+    );
+    try {
+      const both = await call('POST', '/auth/store-login', { body: { email: 'store@isotest.local', password: 'Isotest@123' } });
+      check(!both.data?.token && both.data?.tenants?.map(t => t.slug).sort().join() === [A_SLUG, B_SLUG].sort().join(),
+        'a POS email used in two stores is asked which store to open, without a token yet');
+      const picked = await call('POST', '/auth/store-login', { body: { email: 'store@isotest.local', password: 'Isotest@123', tenant: A_SLUG } });
+      check(!!picked.data?.token && picked.data.tenant?.slug === A_SLUG && picked.data.store?.id === posCopy.insertId,
+        "picking a store signs the POS in to that store's account");
+    } finally {
+      await posDb.query('DELETE FROM stores WHERE id = ? AND tenant_id = (SELECT id FROM tenants WHERE slug = ?)', [posCopy.insertId, A_SLUG]);
+      await posDb.end();
+    }
+
     // ── Lists never mix tenants ──
     const lists = ['/brands', '/categories', '/products', '/product-variants', '/stores', '/inventory', '/vendors', '/addons', '/homepage-sections'];
     for (const path of lists) {
@@ -315,6 +344,7 @@ async function main() {
     const suspended = await call('GET', '/customer/products', { host: B.host });
     check(suspended.status === 503 && suspended.data?.code === 'TENANT_SUSPENDED', 'suspended tenant returns 503 TENANT_SUSPENDED');
     check((await call('POST', '/auth/login', { body: { email: 'admin@isotest.local', password: 'Isotest@123' } })).status === 503, "a suspended store's admin cannot sign in");
+    check((await call('POST', '/auth/store-login', { body: { email: 'store@isotest.local', password: 'Isotest@123' } })).status === 503, "a suspended store's POS cannot sign in");
     check((await call('GET', '/brands', A)).status === 200, 'suspending tenant B does not affect tenant A');
     await call('PATCH', `/platform/tenants/${bTenantId}/status`, { token: P, body: { status: 'active' } });
     check((await call('GET', '/customer/products', { host: B.host })).status === 200, 'reactivated tenant is served again');

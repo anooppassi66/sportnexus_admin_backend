@@ -31,9 +31,9 @@ app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 app.use('/api/platform', require('./routes/platform'));
 
 // Everything else belongs to the tenant identified by the request host.
-// Health checks and third-party webhooks arrive without a tenant host, and admin login
-// finds the store from the email (routes/auth.js).
-const TENANT_FREE_PATHS = ['/health', '/platform', '/shipments/webhook/', '/auth/login'];
+// Health checks and third-party webhooks arrive without a tenant host, and the admin and POS
+// logins find the store from the email (routes/auth.js).
+const TENANT_FREE_PATHS = ['/health', '/platform', '/shipments/webhook/', '/auth/login', '/auth/store-login'];
 app.use('/api', (req, res, next) =>
   TENANT_FREE_PATHS.some(p => req.path.startsWith(p)) ? next() : resolveTenant(req, res, next));
 
